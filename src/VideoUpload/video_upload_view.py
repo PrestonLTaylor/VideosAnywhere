@@ -1,10 +1,9 @@
 from flask import Flask, render_template, make_response, jsonify, request
 from VideoUpload.video_chunk_upload_form import VideoChunkUploadForm
 from werkzeug.utils import secure_filename
-import os
-import random
-import string
-from werkzeug.datastructures import FileStorage
+from dependency_injector.wiring import inject, Provide
+from Services.s3_video_uploader_service import S3VideoUploaderService
+from di_container import DIContainer
 
 # TODO: Ensure modular monolith structure being used.
 def add_video_upload_routes(app: Flask) -> None:
@@ -25,53 +24,73 @@ def video_upload_get() -> str:
     return render_template("video_upload.html", form=form)
 
 # TODO: Improve google-style docstring for these endpoints.
-def video_upload_start():
+@inject
+def video_upload_start(s3_video_uploader_serivce: S3VideoUploaderService = Provide[DIContainer.video_uploader_service]):
     """
-    Initiates a multi-part upload with a client and returns an ID for the client to use when uploading chunks.
+    Initiates a multi-part upload with a client and returns an upload ID for the client to use when uploading chunks.
+
+    Returns:
+        Bad Request: If no filename is supplied in the json body.
+
+        OK: If starting a multipart upload is successful, returns the upload ID for the client.
     """
-    upload_id = ''.join(random.choices(string.ascii_letters, k=32))
+    filename = request.json.get("filename")
+
+    if not filename:
+        return make_response(jsonify({"errors": {"filename": ["This field is required."]}}), 400)
+
+    upload_id = s3_video_uploader_serivce.start_multipart_video_upload(secure_filename(filename))
     return make_response(jsonify({"video_upload_id": upload_id}), 200)
 
-def video_upload_part():
+@inject
+def video_upload_part(s3_video_uploader_serivce: S3VideoUploaderService = Provide[DIContainer.video_uploader_service]):
     """
-    Recieves a chunk of a video from a client and it's upload ID. Chunk are grouped together by their ID.
+    Recieves a chunk of a video from a client and its respective upload ID.
+
+    Returns:
+        Bad Request: If supplied form fails validation.
+
+        No Content: If video part was successfully uploaded.
     """
     form = VideoChunkUploadForm()
 
-    if form.validate():
-        video_data: FileStorage = form.video_chunk.data
-
-        # TODO: DB and video encoding, saving to file is temporary.
-        os.makedirs("./src/static/videos/", exist_ok=True)
-
-        # NOTE: Use secure_filename to ensure no bad filename that is unsupported can be used.
-        assert form.video_upload_id.data is not None
-        video_path = f"./src/static/videos/{secure_filename(form.video_upload_id.data)}.mp4"
-        with open(video_path, "ab") as f:
-            f.write(video_data.stream.read())
-
-        return ("", 204)
-    else:
+    if not form.validate():
         return make_response(jsonify({"errors": form.errors}), 400)
 
-def video_upload_end():
+    assert form.video_upload_id.data is not None
+    if not s3_video_uploader_serivce.is_valid_upload_id(form.video_upload_id.data):
+        return make_response(jsonify({"errors": {"video_upload_id": "An invalid video upload ID was supplied."}}), 400)
+
+    assert form.dzchunkindex.data is not None
+    s3_video_uploader_serivce.upload_video_part(form.video_chunk.data, form.video_upload_id.data, int(form.dzchunkindex.data) + 1)
+
+    return ("", 204)
+
+@inject
+def video_upload_end(s3_video_uploader_serivce: S3VideoUploaderService = Provide[DIContainer.video_uploader_service]):
     """
     Ends a multi-part upload with a client, signifying that the client has uploaded the whole video.
     The endpoint returns the location of where to access the uploaded video from the Location header.
+
+    Returns:
+        Bad Request: If supplied video upload ID is invalid or no parts were uploaded.
+
+        Created: If successfully ended the multipart upload to s3.
     """
-    data = request.json
-    video_upload_id = data.get("video_upload_id")
-    if video_upload_id:
-        secure_video_upload_id = secure_filename(video_upload_id)
+    video_upload_id = request.json.get("video_upload_id")
 
-        # If the video file for the video upload id does not exist that means
-        # an invalid video upload is was supplied.
-        if not os.path.isfile(f"./src/static/videos/{secure_video_upload_id}.mp4"):
-            return make_response(jsonify({"errors": {"video_upload_id": ["Invalid Upload ID was supplied."]}}), 400)
-
-        created_response = make_response(jsonify({}), 201)
-        created_response.headers["Location"] = f"{request.root_url}static/videos/{secure_video_upload_id}.mp4"
-
-        return created_response
-    else:
+    if not video_upload_id:
         return make_response(jsonify({"errors": {"video_upload_id": ["This field is required."]}}), 400)
+
+    if not s3_video_uploader_serivce.is_valid_upload_id(video_upload_id):
+        return make_response(jsonify({"errors": {"video_upload_id": "An invalid video upload ID was supplied."}}), 400)
+
+    if not s3_video_uploader_serivce.has_uploaded_parts(video_upload_id):
+        return make_response(jsonify({"errors": {"video_upload_id": "Did not upload any parts for the supplied video upload ID."}}), 400)
+
+    video_location = s3_video_uploader_serivce.end_multipart_video_upload(video_upload_id)
+
+    created_response = make_response(jsonify({}), 201)
+    created_response.headers["Location"] = video_location
+
+    return created_response

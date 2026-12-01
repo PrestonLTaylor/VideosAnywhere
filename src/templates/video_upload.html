@@ -29,6 +29,9 @@
         acceptedFiles: ".mp4",
 
         chunking: true,
+        // NOTE: We need the chunk size to be 5MB each (expect for last part) as s3 requires this.
+        // TODO: Server-side validaion somehow?
+        chunkSize: 5 * 1024 * 1024,
 
         // Prevent uploading of videos as soon as the user adds the file
         autoProcessQueue: false,
@@ -41,10 +44,15 @@
 
             // Setup dropzone to only upload when the form's submit is pressed
             document.querySelector("input[type=submit]").addEventListener("click", async (e) => {
+                if (dropzone.files.length <= 0) {
+                    return;
+                }
+
                 // Initialize the multi-part upload before starting the queue and set the video upload ID.
                 await fetch("{{ url_for("video_upload_start") }}", {
                     method: "POST",
-                    headers: { "X-CSRFToken": csrfToken.content }
+                    headers: { "X-CSRFToken": csrfToken.content, "Content-Type": "application/json" },
+                    body: JSON.stringify({ "filename": dropzone.files[0].name })
                 })
                 .then((response) => response.json())
                 .then((json) => {
@@ -79,6 +87,7 @@
             });
 
             // Setup completion to tell the server the upload has finished
+            // TODO: Change to chunksUploaded callback + error handling
             dropzone.on("success", async (_) => {
                 // TODO: Redirect to video or similar from location header.
                 await fetch("{{ url_for("video_upload_end") }}", {

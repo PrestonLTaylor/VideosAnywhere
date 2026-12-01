@@ -2,6 +2,7 @@ from flask_wtf import FlaskForm
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from wtforms import SubmitField, HiddenField
 from wtforms.validators import InputRequired
+from Services.multipart_upload_part_number_validation import MultipartUploadPartNumberRequired
 
 class VideoChunkUploadForm(FlaskForm):
     """
@@ -16,5 +17,8 @@ class VideoChunkUploadForm(FlaskForm):
     ])
 
     video_upload_id: HiddenField = HiddenField(validators=([InputRequired()]))
+
+    # Dropzone sends the chunk index inside the form so we can use a hidden field and take advantage of validation from WTFlask.
+    dzchunkindex: HiddenField = HiddenField(validators=[MultipartUploadPartNumberRequired()])
 
     submit: SubmitField = SubmitField("Upload")

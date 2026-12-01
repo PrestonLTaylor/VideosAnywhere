@@ -7,7 +7,8 @@ class Config:
 
     Attributes:
         FRONTEND_PORT: A port number that the flask application will listen for requests from.
-        SECRET_KEY: A secret key used to set flask's secret key. Required.
+        SECRET_KEY: A secret key used to set flask's secret key.
+        VIDEO_INGEST_BUCKET: The name of an s3 bucket where raw videos will be uploaded. (Default = "video-ingest")
     """
     def __init__(self):
         frontend_port_env = os.getenv("FRONTEND_PORT") or ""
@@ -23,6 +24,10 @@ class Config:
 
         self.SECRET_KEY = secret_key
 
+        self.VIDEO_INGEST_BUCKET = os.getenv("VIDEO_INGEST_BUCKET") or "video-ingest"
+
     FRONTEND_PORT: int
 
     SECRET_KEY: str
+
+    VIDEO_INGEST_BUCKET: str

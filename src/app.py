@@ -7,11 +7,13 @@ from di_container import DIContainer
 
 load_dotenv()
 
+config = Config()
 container = DIContainer()
+container.config.VIDEO_INGEST_BUCKET.from_value(config.VIDEO_INGEST_BUCKET)
 csrf = CSRFProtect()
 
 app: Flask = Flask(__name__)
-app.config.from_object(Config())
+app.config.from_object(config)
 csrf.init_app(app)
 add_routes(app)
 
